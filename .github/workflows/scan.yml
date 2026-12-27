@@ -1,0 +1,44 @@
+name: Weekly scan
+
+# The published version does not change, but new vulnerabilities appear in it. A failure here means
+# that it is time for a new version.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: Scan the last published version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Last version
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh api --paginate "repos/$REPO/tags" -q '.[].name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}:${{ steps.last.outputs.version }}
+        run: docker pull "$IMAGE" && docker tag "$IMAGE" published:last
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: published:last
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
